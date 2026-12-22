@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>記録ツール (P2P / ELAN出力)</title>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f4f5f7;
+    --card: #ffffff;
+    --text: #1b1b1f;
+    --muted: #6b7280;
+    --accent: #2563eb;
+    --accent-press: #1e40af;
+    --danger: #dc2626;
+    --border: #e5e7eb;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #121212;
+      --card: #1e1e22;
+      --text: #f2f2f2;
+      --muted: #9ca3af;
+      --accent: #3b82f6;
+      --accent-press: #60a5fa;
+      --danger: #f87171;
+      --border: #333338;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Hiragino Sans, "Noto Sans JP", sans-serif;
+    padding: 16px;
+  }
+  .container { max-width: 520px; margin: 0 auto; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px;
+    margin-bottom: 16px;
+  }
+  h1 { font-size: 1.1rem; margin: 0 0 4px; }
+  .sub { color: var(--muted); font-size: 0.85rem; margin-bottom: 16px; }
+  .status-row { display: flex; justify-content: space-between; align-items: center; font-size: 0.9rem; color: var(--muted); flex-wrap: wrap; gap: 6px; }
+  .status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+  .dot-off { background: var(--muted); }
+  .dot-on { background: #22c55e; }
+  .dot-wait { background: #f59e0b; }
+  .elapsed { font-variant-numeric: tabular-nums; font-size: 1.4rem; font-weight: 600; }
+  .room-code { font-size: 2rem; font-weight: 700; letter-spacing: 0.1em; text-align: center; padding: 14px; background: var(--bg); border-radius: 10px; margin: 10px 0; }
+  button {
+    font-family: inherit;
+    border: none;
+    border-radius: 10px;
+    cursor: pointer;
+  }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn-start, .btn-role {
+    width: 100%;
+    padding: 16px;
+    font-size: 1.05rem;
+    font-weight: 600;
+    background: var(--accent);
+    color: white;
+    margin-bottom: 10px;
+  }
+  .btn-press {
+    width: 100%;
+    padding: 36px;
+    font-size: 1.6rem;
+    font-weight: 700;
+    background: var(--accent);
+    color: white;
+    touch-action: manipulation;
+    user-select: none;
+  }
+  .btn-press:active { background: var(--accent-press); transform: scale(0.98); }
+  .btn-secondary {
+    padding: 10px 14px;
+    font-size: 0.85rem;
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--text);
+  }
+  .btn-danger { color: var(--danger); border-color: var(--danger); }
+  .row { display: flex; gap: 10px; }
+  .row > * { flex: 1; }
+  input[type="text"] {
+    width: 100%;
+    padding: 12px;
+    font-size: 1rem;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--text);
+  }
+  .log { max-height: 220px; overflow-y: auto; font-size: 0.85rem; }
+  .log-row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--border); }
+  .log-row:last-child { border-bottom: none; }
+  .log-name { font-weight: 600; }
+  .log-time { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .me-tag { display: inline-block; background: var(--accent); color: white; font-size: 0.7rem; padding: 1px 6px; border-radius: 999px; margin-left: 6px; }
+  .hidden { display: none !important; }
+  .name-display { font-size: 0.9rem; color: var(--muted); }
+  .name-display b { color: var(--text); }
+  .link-btn { background: none; border: none; color: var(--accent); font-size: 0.8rem; padding: 0; text-decoration: underline; cursor: pointer; }
+  .participant-list { font-size: 0.85rem; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <div class="card">
+    <h1>ボタン記録ツール（P2P版）</h1>
+    <div class="sub">ブラウザ同士が直接つながります。このPCでサーバーは起動しません。</div>
+    <div class="status-row">
+      <span><span id="connDot" class="status-dot dot-off"></span><span id="connLabel">未接続</span></span>
+    </div>
+  </div>
+
+  <!-- 役割選択 -->
+  <div class="card" id="roleCard">
+    <h1>役割を選んでください</h1>
+    <div class="sub">記録をまとめて書き出す1人が「主催者」になります。他の人は「参加者」としてコードで接続します。</div>
+    <button class="btn-role" id="becomeHostBtn">主催者になる（集計・ELAN書き出し担当）</button>
+    <button class="btn-role" id="becomeGuestBtn">参加者として参加する</button>
+  </div>
+
+  <!-- 主催者: 部屋コード表示 -->
+  <div class="card hidden" id="hostCodeCard">
+    <h1>参加者に伝えるコード</h1>
+    <div class="sub">参加者はこのコードを入力して接続します</div>
+    <div class="room-code" id="roomCodeLabel">----</div>
+    <div class="participant-list" id="participantList">接続中の参加者: 0人</div>
+  </div>
+
+  <!-- 参加者: コード入力 -->
+  <div class="card hidden" id="joinCard">
+    <h1>主催者のコードを入力</h1>
+    <input type="text" id="roomCodeInput" placeholder="例: AB7Q" maxlength="10" style="text-transform:uppercase">
+    <div style="height:10px"></div>
+    <button class="btn-start" id="joinBtn">接続する</button>
+  </div>
+
+  <div class="card hidden" id="nameCard">
+    <h1>名前を入力してください</h1>
+    <div class="sub">この端末を使う人の名前（ELANのトラック名になります）</div>
+    <input type="text" id="nameInput" placeholder="例: 田中" maxlength="40">
+    <div style="height:10px"></div>
+    <button class="btn-start" id="saveNameBtn">決定</button>
+  </div>
+
+  <div class="card hidden" id="startCard">
+    <h1>記録開始</h1>
+    <div class="sub">このボタンを押すと、全員の時刻の基準(0秒)が決まります。まだ押さないでください。</div>
+    <button class="btn-start" id="startBtn">記録開始</button>
+  </div>
+
+  <div class="card hidden" id="pressCard">
+    <div class="status-row" style="margin-bottom:14px;">
+      <span>経過時間</span>
+      <span class="elapsed" id="elapsedLabel">00:00.0</span>
+    </div>
+    <button class="btn-press" id="pressBtn">押す</button>
+    <div style="height:10px"></div>
+    <div class="name-display">名前: <b id="nameLabel2"></b> <button class="link-btn" id="changeNameBtn">変更</button></div>
+  </div>
+
+  <div class="card hidden" id="logCard">
+    <h1>記録ログ</h1>
+    <div class="log" id="logArea"><div class="sub">まだ記録はありません</div></div>
+  </div>
+
+  <div class="card hidden" id="adminCard">
+    <h1>管理（主催者のみ）</h1>
+    <div class="row">
+      <button class="btn-secondary" id="exportBtn">ELAN形式で書き出す (.eaf)</button>
+      <button class="btn-secondary btn-danger" id="resetBtn">リセット</button>
+    </div>
+  </div>
+
+</div>
+
+<script>
+/* ===== 共有状態 ===== */
+let role = null; // 'host' | 'guest'
+let myName = localStorage.getItem('pressName') || '';
+let myPeer = null;
+let hostConn = null;       // guest -> host への接続
+let guestConns = [];       // host が持つ参加者接続一覧
+let state = { started: false, startedAt: null, events: [] };
+
+/* ===== DOM ===== */
+const $ = (id) => document.getElementById(id);
+const roleCard = $('roleCard');
+const hostCodeCard = $('hostCodeCard');
+const joinCard = $('joinCard');
+const nameCard = $('nameCard');
+const startCard = $('startCard');
+const pressCard = $('pressCard');
+const logCard = $('logCard');
+const adminCard = $('adminCard');
+const connDot = $('connDot');
+const connLabel = $('connLabel');
+const elapsedLabel = $('elapsedLabel');
+const logArea = $('logArea');
+const participantList = $('participantList');
+
+function setConn(statusClass, text) {
+  connDot.className = 'status-dot ' + statusClass;
+  connLabel.textContent = text;
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function fmtElapsed(ms) {
+  const totalMs = Math.max(0, ms);
+  const m = Math.floor(totalMs / 60000);
+  const s = Math.floor((totalMs % 60000) / 1000);
+  const d = Math.floor((totalMs % 1000) / 100);
+  return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0') + '.' + d;
+}
+
+function renderLog() {
+  logCard.classList.remove('hidden');
+  if (!state.events.length) {
+    logArea.innerHTML = '<div class="sub">まだ記録はありません</div>';
+    return;
+  }
+  const rows = state.events
+    .slice()
+    .sort((a, b) => b.elapsedMs - a.elapsedMs)
+    .slice(0, 50)
+    .map(ev => {
+      const mine = ev.name === myName ? '<span class="me-tag">自分</span>' : '';
+      return '<div class="log-row"><span class="log-name">' + escapeHtml(ev.name) + mine + '</span><span class="log-time">' + fmtElapsed(ev.elapsedMs) + '</span></div>';
+    });
+  logArea.innerHTML = rows.join('');
+}
+
+function renderStartPress() {
+  if (role === 'host') {
+    startCard.classList.toggle('hidden', state.started);
+    adminCard.classList.remove('hidden');
+  }
+  pressCard.classList.toggle('hidden', !(state.started && myName));
+  if (myName) $('nameLabel2').textContent = myName;
+}
+
+setInterval(() => {
+  if (state.started && state.startedAt) {
+    elapsedLabel.textContent = fmtElapsed(Date.now() - state.startedAt);
+  }
+}, 100);
+
+/* ===== 名前入力 ===== */
+function ensureNamePrompt(onDone) {
+  if (myName) { onDone && onDone(); return; }
+  nameCard.classList.remove('hidden');
+  $('saveNameBtn').onclick = () => {
+    const v = $('nameInput').value.trim();
+    if (!v) return;
+    myName = v;
+    localStorage.setItem('pressName', v);
+    nameCard.classList.add('hidden');
+    renderStartPress();
+    onDone && onDone();
+  };
+}
+$('changeNameBtn').onclick = () => {
+  $('nameInput').value = myName;
+  nameCard.classList.remove('hidden');
+};
+
+/* ===== ELAN(.eaf)書き出し ===== */
+function xmlEscape(str) {
+  return String(str)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+}
+const ANNOTATION_DURATION_MS = 100;
+
+function buildEaf(state) {
+  const names = [...new Set(state.events.map(e => e.name))];
+  let slotCounter = 0, annotationCounter = 0;
+  const timeSlotsXml = [], tiersXml = [];
+
+  for (const name of names) {
+    const eventsForName = state.events.filter(e => e.name === name).sort((a, b) => a.elapsedMs - b.elapsedMs);
+    const annotationsXml = eventsForName.map(ev => {
+      slotCounter += 1;
+      const beginSlotId = 'ts' + slotCounter;
+      timeSlotsXml.push('<TIME_SLOT TIME_SLOT_ID="' + beginSlotId + '" TIME_VALUE="' + Math.max(0, Math.round(ev.elapsedMs)) + '"/>');
+      slotCounter += 1;
+      const endSlotId = 'ts' + slotCounter;
+      timeSlotsXml.push('<TIME_SLOT TIME_SLOT_ID="' + endSlotId + '" TIME_VALUE="' + (Math.max(0, Math.round(ev.elapsedMs)) + ANNOTATION_DURATION_MS) + '"/>');
+      annotationCounter += 1;
+      const annotationId = 'a' + annotationCounter;
+      return '      <ANNOTATION>\n        <ALIGNABLE_ANNOTATION ANNOTATION_ID="' + annotationId + '" TIME_SLOT_REF1="' + beginSlotId + '" TIME_SLOT_REF2="' + endSlotId + '">\n          <ANNOTATION_VALUE>押下</ANNOTATION_VALUE>\n        </ALIGNABLE_ANNOTATION>\n      </ANNOTATION>';
+    }).join('\n');
+    tiersXml.push('    <TIER LINGUISTIC_TYPE_REF="default-lt" TIER_ID="' + xmlEscape(name) + '">\n' + annotationsXml + '\n    </TIER>');
+  }
+
+  const nowIso = new Date().toISOString();
+  return '<?xml version="1.0" encoding="UTF-8"?>\n' +
+'<ANNOTATION_DOCUMENT AUTHOR="" DATE="' + nowIso + '" FORMAT="3.0" VERSION="3.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.mpi.nl/tools/elan/EAFv3.0.xsd">\n' +
+'  <HEADER MEDIA_FILE="" TIME_UNITS="milliseconds">\n' +
+'    <PROPERTY NAME="lastUsedAnnotationId">' + annotationCounter + '</PROPERTY>\n' +
+'  </HEADER>\n' +
+'  <TIME_ORDER>\n    ' + timeSlotsXml.join('\n    ') + '\n  </TIME_ORDER>\n' +
+tiersXml.join('\n') + '\n' +
+'  <LINGUISTIC_TYPE GRAPHIC_REFERENCES="false" LINGUISTIC_TYPE_ID="default-lt" TIME_ALIGNABLE="true"/>\n' +
+'  <LOCALE COUNTRY_CODE="JP" LANGUAGE_CODE="ja"/>\n' +
+'  <CONSTRAINT DESCRIPTION="Time subdivision of parent annotation\'s time interval, no time gaps allowed within this interval" STEREOTYPE="Time_Subdivision"/>\n' +
+'  <CONSTRAINT DESCRIPTION="Symbolic subdivision of a parent annotation. Annotations refering to the same parent are ordered" STEREOTYPE="Symbolic_Subdivision"/>\n' +
+'  <CONSTRAINT DESCRIPTION="1-1 association with a parent annotation" STEREOTYPE="Symbolic_Association"/>\n' +
+'  <CONSTRAINT DESCRIPTION="Time alignable annotations within the parent annotation\'s time interval, gaps are allowed" STEREOTYPE="Included_In"/>\n' +
+'</ANNOTATION_DOCUMENT>\n';
+}
+
+function downloadEaf() {
+  const xml = buildEaf(state);
+  const blob = new Blob([xml], { type: 'application/xml' });
+  const url = URL.createObjectURL(blob);
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'recording_' + stamp + '.eaf';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+/* ===== ホスト側ロジック ===== */
+function randomRoomCode(len = 4) {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let s = '';
+  for (let i = 0; i < len; i++) s += chars[Math.floor(Math.random() * chars.length)];
+  return s;
+}
+
+function hostBroadcast(msg) {
+  for (const c of guestConns) { if (c.open) c.send(msg); }
+}
+
+function hostAddEvent(name) {
+  if (!state.started) return;
+  state.events.push({ name, elapsedMs: Date.now() - state.startedAt });
+  renderLog();
+  hostBroadcast({ type: 'state', state });
+}
+
+function startAsHost() {
+  role = 'host';
+  roleCard.classList.add('hidden');
+  hostCodeCard.classList.remove('hidden');
+  setConn('dot-wait', 'シグナリングサーバーに接続中...');
+
+  function tryCreate(attempt) {
+    const code = randomRoomCode();
+    const peer = new Peer('record-room-' + code, { debug: 0 });
+    peer.on('open', () => {
+      myPeer = peer;
+      $('roomCodeLabel').textContent = code;
+      setConn('dot-on', '主催者として待機中（他の人の接続を待っています）');
+      ensureNamePrompt(() => renderStartPress());
+      renderStartPress();
+      renderLog();
+    });
+    peer.on('connection', (conn) => {
+      guestConns.push(conn);
+      conn.on('open', () => {
+        conn.send({ type: 'state', state });
+        participantList.textContent = '接続中の参加者: ' + guestConns.filter(c => c.open).length + '人';
+      });
+      conn.on('data', (data) => {
+        if (data && data.type === 'press' && data.name) hostAddEvent(data.name);
+      });
+      conn.on('close', () => {
+        guestConns = guestConns.filter(c => c !== conn);
+        participantList.textContent = '接続中の参加者: ' + guestConns.filter(c => c.open).length + '人';
+      });
+    });
+    peer.on('error', (err) => {
+      if (String(err.type) === 'unavailable-id' && attempt < 5) {
+        peer.destroy();
+        tryCreate(attempt + 1);
+      } else {
+        setConn('dot-off', '接続エラー: ' + err.type);
+      }
+    });
+  }
+  tryCreate(0);
+}
+
+$('startBtn').onclick = () => {
+  if (role !== 'host') return;
+  if (!state.started) {
+    state.started = true;
+    state.startedAt = Date.now();
+    renderStartPress();
+    hostBroadcast({ type: 'state', state });
+  }
+};
+
+$('exportBtn').onclick = () => downloadEaf();
+$('resetBtn').onclick = () => {
+  if (!confirm('すべての記録を削除します。よろしいですか？')) return;
+  state = { started: false, startedAt: null, events: [] };
+  renderLog();
+  renderStartPress();
+  hostBroadcast({ type: 'state', state });
+};
+
+/* ===== 参加者側ロジック ===== */
+function startAsGuest() {
+  role = 'guest';
+  roleCard.classList.add('hidden');
+  joinCard.classList.remove('hidden');
+  setConn('dot-wait', 'コードを入力してください');
+}
+
+$('joinBtn').onclick = () => {
+  const code = $('roomCodeInput').value.trim().toUpperCase();
+  if (!code) return;
+  setConn('dot-wait', '接続中...');
+  const peer = new Peer();
+  peer.on('open', () => {
+    myPeer = peer;
+    const conn = peer.connect('record-room-' + code, { reliable: true });
+    hostConn = conn;
+    conn.on('open', () => {
+      joinCard.classList.add('hidden');
+      setConn('dot-on', '主催者に接続しました');
+      ensureNamePrompt(() => renderStartPress());
+    });
+    conn.on('data', (data) => {
+      if (data && data.type === 'state') {
+        state = data.state;
+        renderLog();
+        renderStartPress();
+      }
+    });
+    conn.on('close', () => setConn('dot-off', '主催者との接続が切れました'));
+  });
+  peer.on('error', (err) => {
+    setConn('dot-off', '接続に失敗しました: ' + err.type);
+  });
+};
+
+$('pressBtn').onclick = () => {
+  if (!myName || !state.started) return;
+  if (role === 'host') {
+    hostAddEvent(myName);
+  } else if (hostConn && hostConn.open) {
+    hostConn.send({ type: 'press', name: myName });
+  }
+};
+
+/* ===== 役割選択 ===== */
+$('becomeHostBtn').onclick = startAsHost;
+$('becomeGuestBtn').onclick = startAsGuest;
+</script>
+</body>
+</html>
