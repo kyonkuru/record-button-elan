@@ -80,7 +80,7 @@
     touch-action: manipulation;
     user-select: none;
   }
-  .btn-press:active { background: var(--accent-press); transform: scale(0.98); }
+  .btn-press:active, .btn-press.active { background: var(--accent-press); transform: scale(0.98); }
   .btn-secondary {
     padding: 10px 14px;
     font-size: 0.85rem;
@@ -457,14 +457,29 @@ $('joinBtn').onclick = () => {
   });
 };
 
-$('pressBtn').onclick = () => {
+function doPress() {
   if (!myName || !state.started) return;
   if (role === 'host') {
     hostAddEvent(myName);
   } else if (hostConn && hostConn.open) {
     hostConn.send({ type: 'press', name: myName });
   }
-};
+  const btn = $('pressBtn');
+  btn.classList.add('active');
+  setTimeout(() => btn.classList.remove('active'), 120);
+}
+
+$('pressBtn').onclick = doPress;
+
+document.addEventListener('keydown', (e) => {
+  if (e.code !== 'Space' && e.key !== ' ') return;
+  const tag = (e.target && e.target.tagName) || '';
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target && e.target.isContentEditable)) return;
+  if (pressCard.classList.contains('hidden')) return;
+  e.preventDefault();
+  if (e.repeat) return;
+  doPress();
+});
 
 /* ===== 役割選択 ===== */
 $('becomeHostBtn').onclick = startAsHost;
